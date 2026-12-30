@@ -1,6 +1,7 @@
 """
 This module stores fixtures for performing tests.
 """
+import json
 import os
 import time
 import threading
@@ -232,7 +233,7 @@ def fixture_prepare_vault(vault_url, namespace, policy_path, postgres_url, postg
 
     # Create role for the database
     statement = [
-        "CREATE ROLE \"{{name}}\" WITH LOGIN PASSWORD '{{password}}' VALID UNTIL '{{expiration}}';",
+        "CREATE ROLE \"{{name}}\" WITH SUPERUSER LOGIN PASSWORD '{{password}}' VALID UNTIL '{{expiration}}';",
         "GRANT ALL PRIVILEGES ON SCHEMA public TO \"{{name}}\";",
         "GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO \"{{name}}\";",
         "GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO \"{{name}}\";"
@@ -302,19 +303,20 @@ def fixture_vault_configuration_data(vault_instance, namespace):
         value=os.getenv("TG_TOKEN")
     )
 
+    # Roles and requests are JSON strings in Vault
     user_attributes = {
         "status": "allowed",
-        "roles": [
+        "roles": json.dumps([
             "get_post_role",
             "get_posts_list_role",
             "get_queue_role",
             "get_history_role"
-        ],
-        "requests": {
+        ]),
+        "requests": json.dumps({
             "requests_per_day": 10,
             "requests_per_hour": 1,
             "random_shift_minutes": 15
-        }
+        })
     }
     user_id = os.getenv("TG_USERID")
     if user_id:
@@ -343,6 +345,13 @@ def fixture_vault_configuration_data(vault_instance, namespace):
             'path': 'configuration/uploader-api',
             'data': {
                 'enabled': 'false',
+            }
+        },
+        {
+            'path': 'configuration/webui',
+            'data': {
+                'enabled': 'true',
+                'token-ttl': '10',
             }
         }
     ]

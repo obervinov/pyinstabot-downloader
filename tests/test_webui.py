@@ -53,7 +53,7 @@ def _make_auth_payload(bot_token: str, user_id: str = "test_user_1") -> dict:
 def _login(client: TestClient, bot_token: str):
     """Authenticate the TestClient session via Telegram callback."""
     payload = _make_auth_payload(bot_token)
-    response = client.get("/auth/telegram", params=payload, allow_redirects=False)
+    response = client.get("/auth/telegram", params=payload, follow_redirects=False)
     assert response.status_code in (302, 307)
     assert response.headers.get("location", "").endswith("/dashboard")
 
@@ -118,7 +118,7 @@ def test_webui_submit_invalid_url(webui_setup):
     _login(client, bot_token)
     response = client.post("/api/submit", data={"url": "not_a_valid_link"})
     assert response.status_code == 400
-    assert response.json().get("detail") == "Invalid Instagram URL"
+    assert response.json()["results"]["errors"][0]["error"] == "Invalid Instagram URL"
 
 
 @pytest.mark.order(23)
@@ -126,7 +126,7 @@ def test_webui_token_auth(webui_setup):
     client = TestClient(webui_setup["webui"].app)
     token = webui_setup["token"]
 
-    response = client.post("/auth/token", data={"token": token}, allow_redirects=False)
+    response = client.post("/auth/token", data={"token": token}, follow_redirects=False)
     assert response.status_code in (302, 303, 307)
 
     dashboard = client.get("/dashboard")
@@ -136,5 +136,15 @@ def test_webui_token_auth(webui_setup):
 @pytest.mark.order(24)
 def test_webui_token_invalid(webui_setup):
     client = TestClient(webui_setup["webui"].app)
-    response = client.post("/auth/token", data={"token": "invalid.token"}, allow_redirects=False)
+    response = client.post("/auth/token", data={"token": "invalid.token"}, follow_redirects=False)
     assert response.status_code == 401
+
+
+@pytest.mark.order(25)
+@pytest.mark.parametrize("path", ["/dashboard", "/queue", "/processed", "/accounts", "/raw-content"])
+def test_webui_pages_render(webui_setup, path):
+    client = webui_setup["client"]
+    _login(client, webui_setup["bot_token"])
+    response = client.get(path, follow_redirects=False)
+    assert response.status_code == 200
+    assert "</html>" in response.text

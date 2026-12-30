@@ -581,8 +581,9 @@ class WebUI:
             if user:
                 return RedirectResponse(url='/dashboard')
             return self.templates.TemplateResponse(
+                request,
                 "login.html",
-                {"request": request, "bot_username": self.bot_username, "token_enabled": bool(self.users_auth)}
+                {"bot_username": self.bot_username, "token_enabled": bool(self.users_auth)}
             )
 
         @self.app.get("/auth/telegram")
@@ -683,7 +684,6 @@ class WebUI:
             last_24h_count = recent_processed[0][0] if recent_processed else 0
 
             context = {
-                "request": request,
                 "user": user,
                 "queue_count": queue_data['counter'],
                 "processed_count": processed_data['counter'],
@@ -692,7 +692,7 @@ class WebUI:
                 "recent_processed": processed_data['messages']
             }
 
-            return self.templates.TemplateResponse("dashboard.html", context)
+            return self.templates.TemplateResponse(request, "dashboard.html", context)
 
         @self.app.get("/api/queue")
         async def get_queue(
@@ -1044,7 +1044,6 @@ class WebUI:
                     })
 
             context = {
-                "request": request,
                 "user": user,
                 "messages": result,
                 "total": total,
@@ -1052,7 +1051,7 @@ class WebUI:
                 "limit": limit
             }
 
-            return self.templates.TemplateResponse("queue.html", context)
+            return self.templates.TemplateResponse(request, "queue.html", context)
 
         @self.app.get("/processed", response_class=HTMLResponse)
         async def processed_page(
@@ -1100,7 +1099,6 @@ class WebUI:
             stats = stats_data if stats_data['labels'] else None
 
             context = {
-                "request": request,
                 "user": user,
                 "messages": result,
                 "total": total,
@@ -1109,7 +1107,7 @@ class WebUI:
                 "stats": stats
             }
 
-            return self.templates.TemplateResponse("processed.html", context)
+            return self.templates.TemplateResponse(request, "processed.html", context)
 
         @self.app.get("/accounts", response_class=HTMLResponse)
         async def accounts_page(
@@ -1143,7 +1141,6 @@ class WebUI:
                     account['last_updated'] = account['last_updated'].isoformat()
 
             context = {
-                "request": request,
                 "user": user,
                 "accounts": accounts_data['accounts'],
                 "total": accounts_data['counter'],
@@ -1153,7 +1150,7 @@ class WebUI:
                 "sort_order": sort_order
             }
 
-            return self.templates.TemplateResponse("accounts.html", context)
+            return self.templates.TemplateResponse(request, "accounts.html", context)
 
         @self.app.get("/raw-content", response_class=HTMLResponse)
         async def raw_content_page(
@@ -1179,7 +1176,6 @@ class WebUI:
             stats = self.database.get_user_raw_content_stats(user_id=user_id)
 
             context = {
-                "request": request,
                 "user": user,
                 "items": items,
                 "total": total,
@@ -1190,7 +1186,7 @@ class WebUI:
                 "default_scan_limit": self.raw_scan_limit,
                 "default_batch_size": self.raw_process_batch_size
             }
-            return self.templates.TemplateResponse("raw_content.html", context)
+            return self.templates.TemplateResponse(request, "raw_content.html", context)
 
         @self.app.post("/api/raw-content/scan")
         async def scan_raw_content(
