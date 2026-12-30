@@ -100,11 +100,16 @@ class Metrics():
         start_http_server(self.port)
         log.info('[Metrics]: Metrics server started on port %s', self.port)
         while self.running:
-            if self.database:
-                self.collect_users_stats()
-                self.collect_messages_stats()
+            # Threads go first and do not depend on the database: a dead exporter loop would keep
+            # serving the last values, so a stopped thread would still look alive.
             for thread in threads:
                 self.update_thread_status(thread.name, thread.is_alive())
+            if self.database:
+                try:
+                    self.collect_users_stats()
+                    self.collect_messages_stats()
+                except Exception as exception:  # pylint: disable=broad-exception-caught
+                    log.error('[Metrics]: Failed to collect statistics from the database: %s', exception)
             time.sleep(self.interval)
 
     def stop(self) -> None:

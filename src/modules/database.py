@@ -65,6 +65,7 @@ class DatabaseClient:
         get_user_processed(user_id): Get processed messages from the processed table for the specified user.
         check_message_uniqueness(post_id, user_id): Check if a message with the given post ID and chat ID already exists in the queue.
         keep_message(message_id, chat_id, message_content, **kwargs): Add a message to the messages table in the database.
+        update_message_state(message_type, chat_id, state): Change only the state of a message in the messages table.
         get_users(only_allowed): Get a list of users from the users table in the database.
         get_considered_message(message_type, chat_id): Get a message with specified type and chat ID from the messages table in the database.
         add_account_info(data): Add account information to the accounts table in the database.
@@ -1488,6 +1489,25 @@ class DatabaseClient:
             response = f"{message_id} already exists"
 
         return response
+
+    def update_message_state(self, message_type: str = None, chat_id: str = None, state: str = None) -> None:
+        """
+        Change only the state of a message in the messages table. The content hash stays as it was,
+        so an update that has not reached Telegram is still seen as a difference and gets retried.
+
+        Args:
+            message_type (str): The type of the message.
+            chat_id (str): The ID of the chat.
+            state (str): The new state of the message.
+
+        Examples:
+            >>> update_message_state(message_type='status_message', chat_id='12345', state='updating')
+        """
+        self._update(
+            table_name='messages',
+            values=f"state = '{state}', updated_at = CURRENT_TIMESTAMP",
+            condition=f"message_type = '{message_type}' AND chat_id = '{chat_id}'"
+        )
 
     def get_users(self, only_allowed: bool = True) -> dict:
         """

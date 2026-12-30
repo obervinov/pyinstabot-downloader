@@ -19,6 +19,8 @@ ROLES_MAP = {
 # Time intervals and ports (in seconds)
 QUEUE_FREQUENCY = int(os.environ.get('TELEGRAM_BOT_QUEUE_FREQUENCY', 60))
 STATUSES_MESSAGE_FREQUENCY = int(os.environ.get('TELEGRAM_BOT_STATUSES_MESSAGE_FREQUENCY', 15))
+# How long to wait for another thread to finish updating the status message before taking it over (seconds)
+STATUSES_MESSAGE_LOCK_TIMEOUT = 60
 METRICS_PORT = int(os.environ.get('TELEGRAM_BOT_METRICS_PORT', 8000))
 METRICS_INTERVAL = int(os.environ.get('TELEGRAM_BOT_METRICS_INTERVAL', 30))
 
