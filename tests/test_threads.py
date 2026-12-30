@@ -81,8 +81,9 @@ def fixture_bot(monkeypatch):
     module.tg = MagicMock()
     module.tg.send_styled_message.return_value.message_id = '200'
     module.bot = MagicMock()
-    # module.time is the time module itself, the threads and keep_running share this mock
-    monkeypatch.setattr(module.time, 'sleep', MagicMock())
+    # Replace the name in both modules, not time.sleep itself: other tests leave threads that would use the mock
+    module.time = MagicMock()
+    monkeypatch.setitem(module.keep_running.__globals__, 'time', module.time)
     return module
 
 
