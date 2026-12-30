@@ -413,6 +413,14 @@ def test_service_messages(database_class):
     assert updated_message[4] == get_hash(data['message_content'])
     assert updated_message[5] == 'updated'
 
+    # Change only the state: the content hash is kept, so an update that failed is retried
+    database_class.update_message_state(message_type=data['message_type'], chat_id=data['chat_id'], state='updating')
+    locked_message = database_class.get_considered_message(message_type=data['message_type'], chat_id=data['chat_id'])
+    assert locked_message[5] == 'updating'
+    assert locked_message[0] == updated_message[0]
+    assert locked_message[2] == updated_message[2]
+    assert locked_message[4] == updated_message[4]
+
     # Recreate exist message
     data['message_content'] = 'Recreated message'
     status = database_class.keep_message(**data, recreated=True)

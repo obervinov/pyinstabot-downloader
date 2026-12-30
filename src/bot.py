@@ -11,17 +11,17 @@ import string
 import traceback
 
 from mock import MagicMock
+from telebot.apihelper import ApiTelegramException
 from logger import log
 from telegram import TelegramBot, exceptions as TelegramExceptions
 from users import Users
 from vault import VaultClient
 from configs.constants import (
-    TELEGRAM_BOT_NAME, TELEGRAM_BOT_VERSION, ROLES_MAP, QUEUE_FREQUENCY, STATUSES_MESSAGE_FREQUENCY, METRICS_PORT, METRICS_INTERVAL,
-    VAULT_DB_ROLE, REGEX_SPECIFIC_LINK, REGEX_PROFILE_LINK, UPLOADER_ERROR_STATUS, DOWNLOADER_ERROR_STATUS, WEBUI_PORT
+    TELEGRAM_BOT_NAME, TELEGRAM_BOT_VERSION, ROLES_MAP, QUEUE_FREQUENCY, STATUSES_MESSAGE_FREQUENCY, STATUSES_MESSAGE_LOCK_TIMEOUT,
+    METRICS_PORT, METRICS_INTERVAL, VAULT_DB_ROLE, REGEX_SPECIFIC_LINK, REGEX_PROFILE_LINK, UPLOADER_ERROR_STATUS, DOWNLOADER_ERROR_STATUS, WEBUI_PORT
 )
 from modules.database import DatabaseClient
-from modules.exceptions import FailedMessagesStatusUpdater
-from modules.tools import get_hash
+from modules.tools import get_hash, hide_token, keep_running
 from modules.downloader import Downloader
 from modules.uploader import Uploader
 from modules.metrics import Metrics
@@ -294,89 +294,96 @@ def update_status_message(user_id: str = None) -> None:
     Args:
         user_id (str): The user id.
     """
-    try:
-        diff_between_messages = False
+    exist_status_message = database.get_considered_message(message_type='status_message', chat_id=user_id)
+
+    # checking competition of status_message update by another thread (concurrency)
+    # the wait is limited: the state can be left behind if the other thread could not release it
+    waited = 0
+    while exist_status_message and exist_status_message[5] == 'updating' and waited < STATUSES_MESSAGE_LOCK_TIMEOUT:
+        time.sleep(1)
+        waited += 1
         exist_status_message = database.get_considered_message(message_type='status_message', chat_id=user_id)
-        message_statuses = get_user_messages(user_id=user_id)
 
-        if exist_status_message:
+    message_statuses = get_user_messages(user_id=user_id)
 
-            # checking competition of status_message update by another thread (concurrency)
-            if exist_status_message[5] == 'updating':
-                while exist_status_message[5] == 'updating':
-                    time.sleep(1)
-                    exist_status_message = database.get_considered_message(message_type='status_message', chat_id=user_id)
-            else:
-                database.keep_message(
-                    message_id=exist_status_message[0],
-                    chat_id=exist_status_message[1],
-                    message_type='status_message',
-                    message_content=message_statuses,
-                    state='updating'
-                )
+    if not exist_status_message:
+        status_message = tg.send_styled_message(
+            chat_id=user_id, messages_template={'alias': 'message_statuses', 'kwargs': message_statuses}
+        )
+        database.keep_message(
+            message_id=status_message.message_id,
+            chat_id=status_message.chat.id,
+            message_type='status_message',
+            message_content=message_statuses,
+        )
+        log.info('[Bot]: `status_message` for user %s has been created', user_id)
+        return
 
-            diff_between_messages = exist_status_message[4] != get_hash(message_statuses)
+    database.update_message_state(message_type='status_message', chat_id=user_id, state='updating')
+    try:
+        refresh_status_message(user_id=user_id, exist_status_message=exist_status_message, message_statuses=message_statuses)
+    except Exception:
+        # without the release every next update would wait for a thread that is no longer working on the message
+        database.update_message_state(message_type='status_message', chat_id=user_id, state='updated')
+        raise
 
-            # if message already sended and expiring (because bot can edit message only first 48 hours)
-            # automatic renew message every 24 hours
-            if exist_status_message[2] < datetime.now() - timedelta(hours=24):
-                if exist_status_message[2] > datetime.now() - timedelta(hours=48):
-                    _ = bot.delete_message(chat_id=user_id, message_id=exist_status_message[0])
-                status_message = tg.send_styled_message(
-                    chat_id=user_id, messages_template={'alias': 'message_statuses', 'kwargs': message_statuses}
-                )
-                database.keep_message(
-                    message_id=status_message.message_id,
-                    chat_id=status_message.chat.id,
-                    message_type='status_message',
-                    message_content=message_statuses,
-                    state='updated',
-                    recreated=True
-                )
-                log.info('[Bot]: `status_message` for user %s has been renewed', user_id)
 
-            elif message_statuses is not None and diff_between_messages:
-                editable_message = tg.send_styled_message(
-                    chat_id=user_id,
-                    messages_template={'alias': 'message_statuses', 'kwargs': message_statuses},
-                    editable_message_id=exist_status_message[0]
-                )
-                database.keep_message(
-                    message_id=editable_message.message_id,
-                    chat_id=editable_message.chat.id,
-                    message_type='status_message',
-                    message_content=message_statuses,
-                    state='updated'
-                )
-                log.info('[Bot]: `status_message` for user %s has been updated', user_id)
+def refresh_status_message(user_id: str, exist_status_message: tuple, message_statuses: dict) -> None:
+    """
+    Brings the existing status message in Telegram up to date and saves the result.
 
-            elif not diff_between_messages:
-                log.debug('[Bot]: `status_message` for user %s is actual', user_id)
-                database.keep_message(
-                    message_id=exist_status_message[0],
-                    chat_id=exist_status_message[1],
-                    message_type='status_message',
-                    message_content=message_statuses,
-                    state='updated'
-                )
+    Args:
+        user_id (str): The user id.
+        exist_status_message (tuple): The message from the database (message_id, chat_id, created_at, updated_at, message_content_hash, state).
+        message_statuses (dict): The new content of the message.
+    """
+    message_id = exist_status_message[0]
+    recreated = False
 
-        else:
-            status_message = tg.send_styled_message(
-                chat_id=user_id, messages_template={'alias': 'message_statuses', 'kwargs': message_statuses}
+    # if message already sended and expiring (because bot can edit message only first 48 hours)
+    # automatic renew message every 24 hours
+    if exist_status_message[2] < datetime.now() - timedelta(hours=24):
+        if exist_status_message[2] > datetime.now() - timedelta(hours=48):
+            try:
+                bot.delete_message(chat_id=user_id, message_id=message_id)
+            except ApiTelegramException as exception:
+                # the user or the previous attempt has already deleted it
+                log.warning('[Bot]: old `status_message` for user %s was not deleted: %s', user_id, exception)
+        recreated = True
+
+    elif exist_status_message[4] != get_hash(message_statuses):
+        try:
+            tg.send_styled_message(
+                chat_id=user_id,
+                messages_template={'alias': 'message_statuses', 'kwargs': message_statuses},
+                editable_message_id=message_id
             )
-            database.keep_message(
-                message_id=status_message.message_id,
-                chat_id=status_message.chat.id,
-                message_type='status_message',
-                message_content=message_statuses,
-            )
-            log.info('[Bot]: `status_message` for user %s has been created', user_id)
-    except TypeError as exception:
-        log.error({
-            'message': f"Failed to update the message with the status of received messages for user {user_id}",
-            'exception': exception, 'exist_status_message': exist_status_message, 'message_statuses': message_statuses,
-            'diff_between_messages': diff_between_messages
-        })
+            log.info('[Bot]: `status_message` for user %s has been updated', user_id)
+        except ApiTelegramException as exception:
+            if 'message to edit not found' in exception.description or "message can't be edited" in exception.description:
+                recreated = True
+            # the previous edit was applied, but its response was lost
+            elif 'message is not modified' not in exception.description:
+                raise
+
+    else:
+        log.debug('[Bot]: `status_message` for user %s is actual', user_id)
+
+    if recreated:
+        status_message = tg.send_styled_message(
+            chat_id=user_id, messages_template={'alias': 'message_statuses', 'kwargs': message_statuses}
+        )
+        message_id = status_message.message_id
+        log.info('[Bot]: `status_message` for user %s has been renewed', user_id)
+
+    database.keep_message(
+        message_id=message_id,
+        chat_id=exist_status_message[1],
+        message_type='status_message',
+        message_content=message_statuses,
+        state='updated',
+        recreated=recreated
+    )
 
 
 def get_user_messages(user_id: str = None) -> dict:
@@ -414,29 +421,26 @@ def get_user_messages(user_id: str = None) -> dict:
 
 
 # Threads ###########################################################################################################################
+@keep_running(delay=STATUSES_MESSAGE_FREQUENCY)
 def status_message_updater_thread() -> None:
     """Handler thread for monitoring and timely updating of the widget with the status of messages sent by the user"""
     log.info('[Message-updater-thread]: started thread for "status_message" updater')
     while True:
         time.sleep(STATUSES_MESSAGE_FREQUENCY)
-        try:
-            users_dict = []
-            users_dict = database.get_users()
-            for user in users_dict:
+        for user in database.get_users():
+            try:
                 update_status_message(user_id=user['user_id'])
-        # pylint: disable=broad-exception-caught
-        except Exception as exception:
-            exception_context = {
-                'call': threading.current_thread().name,
-                'message': 'Failed to update the message with the status of received messages',
-                'users': users_dict,
-                'user': user,
-                'exception': exception
-            }
-            raise FailedMessagesStatusUpdater(exception_context) from exception
+            # one failed user must not stop the updates for the others, the next attempt is in the next cycle
+            # pylint: disable=broad-exception-caught
+            except Exception as exception:
+                log.error(
+                    '[Message-updater-thread]: failed to update `status_message` for user %s: %s: %s',
+                    user['user_id'], type(exception).__name__, hide_token(exception)
+                )
 
 
 # pylint: disable=too-many-branches, too-many-statements
+@keep_running(delay=QUEUE_FREQUENCY)
 def queue_handler_thread() -> None:
     """Handler thread to process messages from the queue at the specified time"""
     log.info('[Queue-handler-thread]: started thread for queue handler')
