@@ -1,4 +1,4 @@
-FROM python:3.12.11-slim
+FROM python:3.12.16-slim
 
 ### External arguments ###
 ARG PROJECT_DESCRIPTION
@@ -50,7 +50,9 @@ COPY LICENSE ./
 
 ### Installing poetry and python dependeces ###
 RUN curl -sSL https://install.python-poetry.org | python -
-RUN poetry install --no-directory --no-cache --without=dev && rm -fr /home/${PROJECT_NAME}/.cache
+# virtualenv keeps its wheel cache in read-only directories, rm cannot delete them without chmod
+RUN poetry install --no-directory --no-cache --without=dev && \
+    chmod -R u+w /home/${PROJECT_NAME}/.cache && rm -fr /home/${PROJECT_NAME}/.cache
 ENV PYTHONPATH=/home/${PROJECT_NAME}/app/src:/home/${PROJECT_NAME}/app/.venv/lib/python3.12/site-packages
 
 ### Bot predefined environment variables ###
